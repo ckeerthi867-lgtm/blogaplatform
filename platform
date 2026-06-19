@@ -1,0 +1,184 @@
+const express = require("express");
+const mongoose = require("mongoose");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+
+const app = express();
+app.use(express.json());
+
+const SECRET = "mysecretkey";
+
+// MongoDB Connection
+mongoose.connect("mongodb://127.0.0.1:27017/blogplatform");
+
+// User Schema
+const UserSchema = new mongoose.Schema({
+    username: { type: String, unique: true },
+    password: String
+});
+
+const User = mongoose.model("User", UserSchema);
+
+// Comment Schema
+const CommentSchema = new mongoose.Schema({
+    username: String,
+    text: String
+});
+
+// Post Schema
+const PostSchema = new mongoose.Schema({
+    title: String,
+    content: String,
+    author: String,
+    comments: [CommentSchema]
+});
+
+const Post = mongoose.model("Post", PostSchema);
+
+// JWT Middleware
+function auth(req, res, next) {
+    const token = req.headers.authorization;
+
+    if (!token)
+        return res.status(401).json({ message: "Access Denied" });
+
+    try {
+        const verified = jwt.verify(token, SECRET);
+        req.user = verified;
+        next();
+    } catch {
+        res.status(400).json({ message: "Invalid Token" });
+    }
+}
+
+// Register
+app.post("/register", async (req, res) => {
+    try {
+        const hash = await bcrypt.hash(req.body.password, 10);
+
+        const user = new User({
+            username: req.body.username,
+            password: hash
+        });
+
+        await user.save();
+
+        res.json({ message: "User Registered" });
+    } catch {
+        res.json({ message: "Username already exists" });
+    }
+});
+
+// Login
+app.post("/login", async (req, res) => {
+    const user = await User.findOne({
+        username: req.body.username
+    });
+
+    if (!user)
+        return res.json({ message: "User Not Found" });
+
+    const valid = await bcrypt.compare(
+        req.body.password,
+        user.password
+    );
+
+    if (!valid)
+        return res.json({ message: "Wrong Password" });
+
+    const token = jwt.sign(
+        { username: user.username },
+        SECRET
+    );
+
+    res.json({ token });
+});
+
+// Create Post
+app.post("/posts", auth, async (req, res) => {
+    const post = new Post({
+        title: req.body.title,
+        content: req.body.content,
+        author: req.user.username
+    });
+
+    await post.save();
+
+    res.json({
+        message: "Post Created",
+        post
+    });
+});
+
+// Get All Posts
+app.get("/posts", async (req, res) => {
+    const posts = await Post.find();
+    res.json(posts);
+});
+
+// Get Single Post
+app.get("/posts/:id", async (req, res) => {
+    const post = await Post.findById(req.params.id);
+    res.json(post);
+});
+
+// Update Post
+app.put("/posts/:id", auth, async (req, res) => {
+    const post = await Post.findById(req.params.id);
+
+    if (!post)
+        return res.json({ message: "Post Not Found" });
+
+    if (post.author !== req.user.username)
+        return res.json({ message: "Unauthorized" });
+
+    post.title = req.body.title;
+    post.content = req.body.content;
+
+    await post.save();
+
+    res.json({
+        message: "Post Updated",
+        post
+    });
+});
+
+// Delete Post
+app.delete("/posts/:id", auth, async (req, res) => {
+    const post = await Post.findById(req.params.id);
+
+    if (!post)
+        return res.json({ message: "Post Not Found" });
+
+    if (post.author !== req.user.username)
+        return res.json({ message: "Unauthorized" });
+
+    await Post.findByIdAndDelete(req.params.id);
+
+    res.json({ message: "Post Deleted" });
+});
+
+// Add Comment
+app.post("/posts/:id/comment", async (req, res) => {
+    const post = await Post.findById(req.params.id);
+
+    if (!post)
+        return res.json({ message: "Post Not Found" });
+
+    post.comments.push({
+        username: req.body.username,
+        text: req.body.text
+    });
+
+    await post.save();
+
+    res.json({
+        message: "Comment Added",
+        post
+    });
+});
+
+// Server
+app.listen(3000, () => {
+    console.log("Server running on http://localhost:3000");
+});
